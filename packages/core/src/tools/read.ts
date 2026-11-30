@@ -38,7 +38,9 @@ import { defineTool, ToolError, type ToolDefinition } from "./registry.js";
  * through a tool response.
  */
 
-const personIdInput = z.object({ personId: idSchema });
+const personIdInput = z.object({
+  personId: idSchema.describe("The person, by id: people.resolve_person turns a name into one."),
+});
 const nothing = z.object({}).default({});
 
 /** Everything about a person except the bytes of their picture. */
@@ -83,11 +85,21 @@ export const searchTool = defineTool({
   summary:
     "Finds people, tags, circles, occasions, notes and message text. Run this before anything that takes a person id.",
   input: z.object({
-    query: z.string().trim().min(1, "Expected something to search for"),
-    limit: z.number().int().min(1).max(50).default(8),
-    includeArchived: z.boolean().default(false),
+    query: z
+      .string()
+      .trim()
+      .min(1, "Expected something to search for")
+      .describe("Words to look for in names, tags, circles, occasions, notes and messages."),
+    limit: z.number().int().min(1).max(50).default(8).describe("Hits per kind, 1 to 50."),
+    includeArchived: z
+      .boolean()
+      .default(false)
+      .describe("Also search archived people."),
     /** Message bodies are real text, so they are opt out rather than free. */
-    includeMessages: z.boolean().default(true),
+    includeMessages: z
+      .boolean()
+      .default(true)
+      .describe("Search message text too. false keeps chat content out of the results."),
   }),
   async handler(ctx, input) {
     const term = input.query;
@@ -219,10 +231,16 @@ export const activityTool = defineTool({
   summary:
     "What happened lately, and who has gone quiet, optionally only the occasions one person was at. The dashboard and a catch-up both read this.",
   input: z.object({
-    days: z.number().int().min(1).max(3650).default(30),
-    limit: z.number().int().min(1).max(500).default(20),
+    days: z
+      .number()
+      .int()
+      .min(1)
+      .max(3650)
+      .default(30)
+      .describe("The window in days: occasions since then, and who has not been seen in that long."),
+    limit: z.number().int().min(1).max(500).default(20).describe("Most rows in each list: occasions, and quiet people."),
     /** Only occasions this person was at. */
-    personId: idSchema.optional(),
+    personId: idSchema.optional().describe("Only occasions this person was at."),
   }),
   personIdOf: (input) => input.personId,
   async handler(ctx, input) {
@@ -356,9 +374,17 @@ export const chatInsightsTool = defineTool({
   summary:
     "Volume, who opens, reply latency, cadence, rhythm and who gets the last word, from the imported chats.",
   input: z.object({
-    personId: idSchema,
+    personId: idSchema.describe("The person whose chats to measure."),
     /** Minutes added to UTC before bucketing hours and weekdays. */
-    offsetMinutes: z.number().int().min(-840).max(840).default(0),
+    offsetMinutes: z
+      .number()
+      .int()
+      .min(-840)
+      .max(840)
+      .default(0)
+      .describe(
+        "The owner's offset from UTC in minutes, such as 480 for UTC+8, so hours and weekdays read in local time.",
+      ),
   }),
   personIdOf: (input) => input.personId,
   async handler(ctx, input) {
@@ -379,12 +405,19 @@ export const readMessagesTool = defineTool({
   title: "Read messages",
   kind: "read",
   summary:
-    "Real message text, newest first, capped. Not redacted, and every call is audited with the person and the number of rows returned.",
+    "Real message text from a person's chats, both sides, newest first, a page at a time. from and to narrow it to a date range, query searches the text, offset pages on. Not redacted, and every call is audited with the person and the number of rows returned.",
   input: z
     .object({
-      personId: idSchema,
+      personId: idSchema.describe("The person whose messages to read: both sides of their chats."),
       /** FTS5 over the bodies. Without it, the page is simply newest first. */
-      query: z.string().trim().min(1).optional(),
+      query: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe(
+          "Words to search the message text for. With it, results come back by relevance; without it, newest first.",
+        ),
     })
     .and(personMessagesSchema),
   personIdOf: (input) => input.personId,
@@ -534,8 +567,10 @@ export const checkSocialsTool = defineTool({
   summary:
     "Dry run over proposed handles: normalizes them, finds duplicates and conflicts, and issues the token attach_socials needs. Writes nothing.",
   input: z.object({
-    personId: idSchema,
-    candidates: socialCandidateListSchema,
+    personId: idSchema.describe("The person the handles belong to."),
+    candidates: socialCandidateListSchema.describe(
+      "The handles you found, 1 to 20, each with where it was found and a quote from that page.",
+    ),
   }),
   personIdOf: (input) => input.personId,
   async handler(ctx, input) {
@@ -626,9 +661,13 @@ export const resolvePersonTool = defineTool({
   summary:
     "Turns a name into one person id, or into the candidates that answer to it with the facts that tell them apart. Run this before any write when all you were given is a name: several matches mean ask the owner, never pick.",
   input: z.object({
-    name: z.string().trim().min(1, "Expected a name to resolve"),
-    limit: z.number().int().min(1).max(10).default(8),
-    includeArchived: z.boolean().default(false),
+    name: z
+      .string()
+      .trim()
+      .min(1, "Expected a name to resolve")
+      .describe("The name as given: full name, first name or nickname."),
+    limit: z.number().int().min(1).max(10).default(8).describe("Most candidates to return."),
+    includeArchived: z.boolean().default(false).describe("Also match archived people."),
   }),
   async handler(ctx, input) {
     return resolvePeopleByName(ctx.db, input.name, {
@@ -657,7 +696,15 @@ export const dashboardTool = defineTool({
   summary:
     "The landing page in one call: birthdays and the anniversaries of when you met coming up, occasions, people seen and messages per month over the last year, the mix of occasion kinds, who you saw most in the last 90 days, and circle sizes.",
   input: z
-    .object({ horizonDays: z.number().int().min(1).max(366).default(60) })
+    .object({
+      horizonDays: z
+        .number()
+        .int()
+        .min(1)
+        .max(366)
+        .default(60)
+        .describe("How many days ahead to list birthdays and anniversaries."),
+    })
     .default({}),
   async handler(ctx, input) {
     return getDashboardData(ctx.db, ctx.now, { horizonDays: input.horizonDays });
@@ -671,7 +718,12 @@ export const personalityStatusTool = defineTool({
   summary:
     "Everyone with imported messages, busiest first, with their personality radar scores, when it was last written and whether messages arrived since, plus the axes. Work down the stale ones with people.draft_context job personality, then people.propose_draft.",
   input: z
-    .object({ onlyStale: z.boolean().default(false) })
+    .object({
+      onlyStale: z
+        .boolean()
+        .default(false)
+        .describe("Only people never scored, or with messages newer than their score."),
+    })
     .default({}),
   async handler(ctx, input) {
     const people = await ctx.db.person.findMany({
@@ -731,8 +783,15 @@ export const vcardTool = defineTool({
   input: z
     .object({
       /** Omitted or empty: everyone not archived, without the owner's own record. */
-      personIds: z.array(idSchema).max(5000).optional(),
-      photos: z.boolean().default(true),
+      personIds: z
+        .array(idSchema)
+        .max(5000)
+        .optional()
+        .describe("The people to export. Left out or empty: everyone not archived, except the owner."),
+      photos: z
+        .boolean()
+        .default(true)
+        .describe("Embed stored pictures. false makes a much smaller file."),
     })
     .default({}),
   async handler(ctx, input) {

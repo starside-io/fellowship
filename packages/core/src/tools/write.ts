@@ -79,12 +79,17 @@ export const createTool = defineTool({
      * The owner's own record, which closeness and the graph are measured
      * against. There is exactly one, so this only creates it the first time.
      */
-    isSelf: z.boolean().default(false),
+    isSelf: z
+      .boolean()
+      .default(false)
+      .describe("true only to create the owner's own record. Refused when one exists."),
     /**
      * Who this person is to the owner. Sets the tie of their link, which
      * decides how slowly closeness fades: family lasts, a colleague fades.
      */
-    relationship: TieType.optional(),
+    relationship: TieType.optional().describe(
+      "Who they are to the owner. Sets how slowly shared time fades from closeness; left out, they count as an ACQUAINTANCE.",
+    ),
   }),
   async handler(ctx, input) {
     if (input.isSelf) {
@@ -155,7 +160,12 @@ export const updateTool = defineTool({
   title: "Update a person",
   kind: "write",
   summary: "Changes the facts on a person. Omitted fields keep their value.",
-  input: z.object({ personId: idSchema, patch: personUpdateSchema }),
+  input: z.object({
+    personId: idSchema.describe("The person to change."),
+    patch: personUpdateSchema.describe(
+      "Only the fields to change. Left out keeps a value; null or an empty string clears it.",
+    ),
+  }),
   personIdOf: (input) => input.personId,
   async handler(ctx, input) {
     await requirePerson(ctx, input.personId);
@@ -176,7 +186,13 @@ export const archiveTool = defineTool({
   kind: "write",
   summary:
     "Moves a person out of the active list, or back in. The owner's own record cannot be archived.",
-  input: z.object({ personId: idSchema, archived: z.boolean().default(true) }),
+  input: z.object({
+    personId: idSchema.describe("The person to move."),
+    archived: z
+      .boolean()
+      .default(true)
+      .describe("true moves them out of the active list, false brings them back."),
+  }),
   personIdOf: (input) => input.personId,
   async handler(ctx, input) {
     const person = await requirePerson(ctx, input.personId);
@@ -341,26 +357,43 @@ export const updateEventTool = defineTool({
   summary:
     "Edits a logged occasion: title, type, date, how many days it lasted, place, sentiment, weight, or who was there. Fields left out are kept; a participants list replaces the old one. Closeness is rescored for everyone it touched.",
   input: z.object({
-    eventId: idSchema,
-    title: z.string().trim().min(1, "A title is required").max(200).optional(),
-    type: EventType.optional(),
-    occurredAt: dateTimeSchema.optional(),
-    durationDays: durationDaysSchema.optional(),
-    location: optionalText,
-    sentiment: sentimentSchema.optional(),
-    weight: weightSchema.optional(),
+    eventId: idSchema.describe("The occasion to edit, from people.timeline or people.activity."),
+    title: z
+      .string()
+      .trim()
+      .min(1, "A title is required")
+      .max(200)
+      .optional()
+      .describe("A new title."),
+    type: EventType.optional().describe("A new kind. WORK counts for a quarter toward closeness."),
+    occurredAt: dateTimeSchema
+      .optional()
+      .describe("When it started: an ISO date-time, or YYYY-MM-DD for a day."),
+    durationDays: durationDaysSchema
+      .optional()
+      .describe("How many days it lasted, 1 to 365."),
+    location: optionalText.describe("Where it happened. Null clears it."),
+    sentiment: sentimentSchema
+      .optional()
+      .describe("How it went: -2 bad, -1 tense, 0 neutral, 1 good, 2 great."),
+    weight: weightSchema.optional().describe("How much it mattered, 1 to 3."),
     /** Everyone who was there, by id: people.search gives them. Replaces the old list. */
     participants: z
       .array(
         z.object({
-          personId: idSchema,
-          role: optionalText,
-          sentiment: sentimentSchema.nullish(),
+          personId: idSchema.describe("Someone who was there."),
+          role: optionalText.describe("Their part in it, such as host."),
+          sentiment: sentimentSchema
+            .nullish()
+            .describe("How it went for them, -2 to 2, when it differs from the occasion's."),
         }),
       )
       .min(1, "An occasion needs someone who was there")
       .max(50)
-      .optional(),
+      .optional()
+      .describe(
+        "Everyone who was there, the owner included. Replaces the whole list, so include the people already on it.",
+      ),
   }),
   async handler(ctx, input) {
     const before = await ctx.db.event.findUnique({
@@ -422,17 +455,24 @@ export const updateEventTool = defineTool({
 });
 
 const contactInput = z.object({
-  id: idSchema.optional(),
-  kind: z.enum(["EMAIL", "PHONE", "SOCIAL", "OTHER"]),
-  platform: optionalText,
-  value: z.string().trim().min(1).max(320),
-  url: optionalUrl,
-  isPrimary: z.boolean().default(false),
-  label: optionalText,
+  id: idSchema.optional().describe("An existing row's id, to change it. Left out adds a row."),
+  kind: z.enum(["EMAIL", "PHONE", "SOCIAL", "OTHER"]).describe("What sort of contact this is."),
+  platform: optionalText.describe("For SOCIAL, the platform, such as instagram."),
+  value: z
+    .string()
+    .trim()
+    .min(1)
+    .max(320)
+    .describe("The address, number or handle itself."),
+  url: optionalUrl.describe("A link to it, such as the profile page."),
+  isPrimary: z.boolean().default(false).describe("The one to use first of its kind."),
+  label: optionalText.describe("A label such as Work or Home."),
   /** Who is writing this row. MANUAL means a human typed it. */
-  source: ContactSource.default("MANUAL"),
-  sourceUrl: optionalUrl,
-  confidence: ContactConfidence.nullish(),
+  source: ContactSource.default("MANUAL").describe(
+    "Who is writing this row: MANUAL when the owner gave it, ASSISTANT when you found it.",
+  ),
+  sourceUrl: optionalUrl.describe("Where it was found, when it came from a page."),
+  confidence: ContactConfidence.nullish().describe("How sure the value is right, when found rather than given."),
 });
 
 export const setContactsTool = defineTool({
@@ -442,10 +482,13 @@ export const setContactsTool = defineTool({
   summary:
     "Writes a person's contact rows. A manual edit of a value drops the citations that came with it, and nothing here marks a row as verified.",
   input: z.object({
-    personId: idSchema,
-    contacts: z.array(contactInput).max(50),
+    personId: idSchema.describe("The person the contacts belong to."),
+    contacts: z.array(contactInput).max(50).describe("The rows to add or change."),
     /** Deletes the rows this call did not mention. */
-    replace: z.boolean().default(false),
+    replace: z
+      .boolean()
+      .default(false)
+      .describe("true deletes the person's rows this call does not mention."),
   }),
   personIdOf: (input) => input.personId,
   async handler(ctx, input) {
@@ -547,6 +590,8 @@ const DEFAULT_TAG_COLOURS: Record<z.infer<typeof TagKind>, string> = {
 };
 
 const tagListInput = z.array(z.string().trim().min(1).max(80)).max(100).optional();
+const tagList = (what: string) =>
+  tagListInput.describe(`${what}, by name. Left out leaves this kind as it is.`);
 
 export const setTagsTool = defineTool({
   name: "people.set_tags",
@@ -555,15 +600,18 @@ export const setTagsTool = defineTool({
   summary:
     "Sets the tag membership of the kinds you pass, by name. Replaces it by default; with mode add, adds to what is there. A name that is not a tag yet becomes one.",
   input: z.object({
-    personId: idSchema,
+    personId: idSchema.describe("The person to tag."),
     /**
      * add leaves what is there alone. A proposal drafted before another one
      * was confirmed must not wipe it, so drafts use add.
      */
-    mode: z.enum(["replace", "add"]).default("replace"),
-    interests: tagListInput,
-    allergies: tagListInput,
-    dislikes: tagListInput,
+    mode: z
+      .enum(["replace", "add"])
+      .default("replace")
+      .describe("replace sets each kind passed to exactly this list; add keeps what is there."),
+    interests: tagList("Things they like"),
+    allergies: tagList("Allergies and things they cannot eat"),
+    dislikes: tagList("Things they dislike or avoid"),
   }),
   personIdOf: (input) => input.personId,
   async handler(ctx, input) {
@@ -622,8 +670,11 @@ export const setCirclesTool = defineTool({
   summary:
     "Replaces which circles a person belongs to, by name. A name that is not a circle yet becomes one.",
   input: z.object({
-    personId: idSchema,
-    circles: z.array(z.string().trim().min(1).max(80)).max(50),
+    personId: idSchema.describe("The person to place."),
+    circles: z
+      .array(z.string().trim().min(1).max(80))
+      .max(50)
+      .describe("Every circle they belong to, by name, such as University or Climbing. Replaces the list."),
   }),
   personIdOf: (input) => input.personId,
   async handler(ctx, input) {
@@ -662,15 +713,23 @@ export const setCustomValuesTool = defineTool({
   summary:
     "Writes values for the fields people.fields lists. A null value clears one. An unknown key is refused rather than invented.",
   input: z.object({
-    personId: idSchema,
+    personId: idSchema.describe("The person the values belong to."),
     values: z
       .array(
         z.object({
-          key: z.string().trim().min(1).max(80),
-          value: z.unknown(),
+          key: z
+            .string()
+            .trim()
+            .min(1)
+            .max(80)
+            .describe("A field key from people.fields."),
+          value: z
+            .unknown()
+            .describe("The value, shaped for the field's type. null clears it."),
         }),
       )
-      .max(100),
+      .max(100)
+      .describe("The values to write."),
   }),
   personIdOf: (input) => input.personId,
   async handler(ctx, input) {
@@ -732,9 +791,14 @@ export const setFieldsTool = defineTool({
     "Defines or changes the custom fields. The key is slugified from the label when it is left out.",
   input: z.object({
     fields: z
-      .array(fieldDefinitionBaseSchema.extend({ id: idSchema.optional() }))
+      .array(
+        fieldDefinitionBaseSchema.extend({
+          id: idSchema.optional().describe("An existing field's id, to change it. Left out adds one."),
+        }),
+      )
       .min(1)
-      .max(100),
+      .max(100)
+      .describe("The fields to define or change."),
   }),
   async handler(ctx, input) {
     const written: string[] = [];
@@ -781,11 +845,21 @@ export const setFavourTool = defineTool({
     "Records who owes whom, or settles one. Pass a favourId to change an existing row.",
   input: z
     .object({
-      personId: idSchema,
-      favourId: idSchema.optional(),
-      direction: FavourDirection.optional(),
-      description: z.string().trim().min(1).max(280).optional(),
-      settled: z.boolean().optional(),
+      personId: idSchema.describe("The other person in the favour."),
+      favourId: idSchema
+        .optional()
+        .describe("An existing favour, to change or settle it. Left out records a new one."),
+      direction: FavourDirection.optional().describe(
+        "Who owes whom. Required for a new favour.",
+      ),
+      description: z
+        .string()
+        .trim()
+        .min(1)
+        .max(280)
+        .optional()
+        .describe("What the favour was. Required for a new favour."),
+      settled: z.boolean().optional().describe("true once it has been returned."),
     })
     .refine(
       (value) => value.favourId !== undefined || (value.direction && value.description),
@@ -836,13 +910,23 @@ export const setLinkTool = defineTool({
   summary:
     "Writes the human half of a link: the tie, a manual score, pinned, notes. The tie is who they are to each other (FAMILY, PARTNER, CLOSE_FRIEND, FRIEND, COLLEAGUE, ACQUAINTANCE, KNOWS_OF, ESTRANGED) and sets how slowly their closeness fades, so set it whenever a conversation makes it plain; changing it rescores the pair. The derived score itself is a cache and no tool can write it.",
   input: z.object({
-    aPersonId: idSchema,
-    bPersonId: idSchema,
-    tie: TieType.optional(),
+    aPersonId: idSchema.describe(
+      "One side of the link. Use the owner's id (people.self) to set who someone is to them.",
+    ),
+    bPersonId: idSchema.describe("The other side of the link."),
+    tie: TieType.optional().describe(
+      "Who they are to each other. FAMILY and PARTNER fade slowest, COLLEAGUE fastest.",
+    ),
     /** Overrides the derived score for readers. Null hands it back. */
-    manualScore: z.number().int().min(-100).max(100).nullish(),
-    pinned: z.boolean().optional(),
-    notes: optionalText,
+    manualScore: z
+      .number()
+      .int()
+      .min(-100)
+      .max(100)
+      .nullish()
+      .describe("Shown instead of the derived score, -100 to 100, only when the owner asks. null removes it."),
+    pinned: z.boolean().optional().describe("Draws the link in the graph even when its score is below the threshold."),
+    notes: optionalText.describe("The owner's notes on this connection."),
   }),
   async handler(ctx, input) {
     if (input.aPersonId === input.bPersonId) {
@@ -916,7 +1000,11 @@ export const mapSenderTool = defineTool({
   kind: "write",
   summary:
     "Binds a sender name in an imported chat to a person, and backfills their messages.",
-  input: z.object({ conversationId: idSchema }).and(mapSenderSchema),
+  input: z
+    .object({
+      conversationId: idSchema.describe("The imported chat, from people.import_chat."),
+    })
+    .and(mapSenderSchema),
   personIdOf: (input) => input.personId,
   async handler(ctx, input) {
     const result = await mapChatSender(
@@ -941,7 +1029,11 @@ export const setResolversTool = defineTool({
   kind: "write",
   summary:
     "Replaces the list of sources a picture may be fetched from. Templates are checked: https only, no credentials, and a placeholder that gets filled in.",
-  input: z.object({ resolvers: avatarResolverListSchema }),
+  input: z.object({
+    resolvers: avatarResolverListSchema.describe(
+      "The whole list of picture sources, in the order they are tried. Replaces the current list.",
+    ),
+  }),
   async handler(ctx, input) {
     const config = await ctx.ports.settings.set({ avatarResolvers: input.resolvers });
     return { resolvers: config.avatarResolvers };

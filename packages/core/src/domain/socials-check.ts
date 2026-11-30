@@ -32,15 +32,29 @@ export const socialConfidenceSchema = z.enum(["high", "medium", "low"]);
 export const socialResolutionSchema = z.enum(["add", "replace", "skip"]);
 
 export const socialCandidateSchema = z.object({
-  platform: socialPlatformSchema,
-  handle: z.string().trim().min(1).max(200),
-  profileUrl: z.string().url().optional(),
-  sourceUrl: z.string().url(),
-  evidence: z.string().trim().min(10).max(500),
-  confidence: socialConfidenceSchema,
-  label: z.string().trim().min(1).max(80).optional(),
-  isPrimary: z.boolean().default(false),
-  resolution: socialResolutionSchema.optional(),
+  platform: socialPlatformSchema.describe("The platform, as people.social_platforms names it."),
+  handle: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .describe("The handle, with or without its @. It is normalized for you."),
+  profileUrl: z.string().url().optional().describe("The profile page, when known."),
+  sourceUrl: z.string().url().describe("The page where this handle was found."),
+  evidence: z
+    .string()
+    .trim()
+    .min(10)
+    .max(500)
+    .describe("A short quote from that page showing it is this person."),
+  confidence: socialConfidenceSchema.describe("How sure the match is."),
+  label: z.string().trim().min(1).max(80).optional().describe("An optional label, such as Work."),
+  isPrimary: z.boolean().default(false).describe("Whether this is their main account there."),
+  resolution: socialResolutionSchema
+    .optional()
+    .describe(
+      "What to do when a handle is already stored on that platform: add beside it, replace it, or skip.",
+    ),
 });
 
 export const socialCandidateListSchema = z

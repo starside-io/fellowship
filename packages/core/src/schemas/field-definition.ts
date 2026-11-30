@@ -9,12 +9,26 @@ import {
 import { idSchema, slugify } from "./common.js";
 
 export const fieldDefinitionBaseSchema = z.object({
-  key: z.string().trim().min(1).max(80).optional(),
-  label: z.string().trim().min(1, "A label is required").max(120),
-  type: fieldTypeSchema,
-  options: z.array(z.string().trim().min(1)).default([]),
-  scope: fieldScopeSchema.default("CUSTOM"),
-  order: z.number().int().min(0).default(0),
+  key: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .optional()
+    .describe("Stable snake_case key. Made from the label when left out."),
+  label: z
+    .string()
+    .trim()
+    .min(1, "A label is required")
+    .max(120)
+    .describe("The name shown in the app, such as Coffee order."),
+  type: fieldTypeSchema.describe("What kind of value the field holds."),
+  options: z
+    .array(z.string().trim().min(1))
+    .default([])
+    .describe("The choices, for a SELECT field. Required there, ignored elsewhere."),
+  scope: fieldScopeSchema.default("CUSTOM").describe("CUSTOM for fields the owner adds."),
+  order: z.number().int().min(0).default(0).describe("Position in the list, lowest first."),
 });
 
 export const fieldDefinitionCreateSchema = fieldDefinitionBaseSchema

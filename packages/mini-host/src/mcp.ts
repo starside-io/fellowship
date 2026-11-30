@@ -10,7 +10,7 @@ import type { ToolDefinition } from "@fellowship/core";
 import { startMiniHost, type MiniHost, type MiniHostOptions } from "./host.js";
 import { desktopAppStatus, installDesktopApp, openDesktopApp } from "./desktop-app.js";
 import { advertisedSchema } from "./mcp-schema.js";
-import { FELLOWSHIP_VERSION } from "./version.js";
+import { FELLOWSHIP_VERSION, staleNotice, staleServer, type StaleServer } from "./version.js";
 
 /**
  * The stdio MCP server: the second transport over the one registry.
@@ -39,8 +39,10 @@ function describe(tool: ToolDefinition<never, unknown>): string {
   return `${tool.summary}\n\n${KIND_NOTE[tool.kind] ?? ""}`.trim();
 }
 
-/** Seams for the desktop app tools, so a test downloads and opens nothing. */
 export interface McpServerOptions {
+  /** Whether a newer version is on disk. A seam, so a test can say so. */
+  staleness?: () => StaleServer | null;
+  /** Seams for the desktop app tools, so a test downloads and opens nothing. */
   app?: {
     env?: NodeJS.ProcessEnv;
     fetch?: typeof fetch;
@@ -50,7 +52,32 @@ export interface McpServerOptions {
   };
 }
 
+type ToolResult = { isError?: boolean; content: Array<{ type: "text"; text: string }> };
+
+/**
+ * Every answer from a server older than what is on disk carries a notice, so
+ * the assistant can tell the owner a restart is due instead of the old
+ * version going on quietly.
+ */
+function withNotice(
+  handler: (args: unknown) => Promise<ToolResult>,
+  staleness: () => StaleServer | null,
+): (args: unknown) => Promise<ToolResult> {
+  return async (args) => {
+    const result = await handler(args);
+    let stale: StaleServer | null = null;
+    try {
+      stale = staleness();
+    } catch {
+      // A check that cannot run says nothing rather than failing the call.
+    }
+    if (!stale) return result;
+    return { ...result, content: [...result.content, { type: "text", text: staleNotice(stale) }] };
+  };
+}
+
 export function createMcpServer(host: MiniHost, options: McpServerOptions = {}): McpServer {
+  const staleness = options.staleness ?? (() => staleServer());
   const server = new McpServer(
     { name: "fellowship", version: FELLOWSHIP_VERSION },
     {
@@ -79,7 +106,7 @@ export function createMcpServer(host: MiniHost, options: McpServerOptions = {}):
           destructiveHint: tool.kind === "needs-ok",
         },
       },
-      async (args: unknown) => {
+      withNotice(async (args: unknown) => {
         try {
           const result = await host.api.invoke(tool.name, args ?? {});
           return {
@@ -97,11 +124,11 @@ export function createMcpServer(host: MiniHost, options: McpServerOptions = {}):
             content: [{ type: "text" as const, text: message }],
           };
         }
-      },
+      }, staleness),
     );
   }
 
-  registerAppTools(server, options.app ?? {});
+  registerAppTools(server, options.app ?? {}, staleness);
   return server;
 }
 
@@ -119,7 +146,11 @@ function text(value: unknown, isError = false) {
  * to the people module: the module never reaches the network, and installing
  * is a download from the GitHub release, made only after the user said yes.
  */
-function registerAppTools(server: McpServer, seams: NonNullable<McpServerOptions["app"]>): void {
+function registerAppTools(
+  server: McpServer,
+  seams: NonNullable<McpServerOptions["app"]>,
+  staleness: () => StaleServer | null,
+): void {
   const env = seams.env ?? process.env;
   // The app that matches the code answering here, not whatever plugin record is on disk.
   const available = () => FELLOWSHIP_VERSION;
@@ -143,7 +174,7 @@ function registerAppTools(server: McpServer, seams: NonNullable<McpServerOptions
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true },
     },
-    async () => text(status()),
+    withNotice(async () => text(status()), staleness),
   );
 
   server.registerTool(
@@ -152,10 +183,14 @@ function registerAppTools(server: McpServer, seams: NonNullable<McpServerOptions
       title: "Install or update the desktop app",
       description:
         "Downloads Fellowship.app (about 110 MB) from the GitHub release matching this server's version, checks it against the published SHA-256, and puts it in ~/Applications, replacing an older copy. Apple Silicon Macs only. Call it only after the user said yes to this download in the conversation, and set confirmedByUser: true.",
-      inputSchema: z.object({ confirmedByUser: z.literal(true) }),
+      inputSchema: z.object({
+        confirmedByUser: z
+          .literal(true)
+          .describe("Set to true only after the user said yes to this download in the conversation."),
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    async () => {
+    withNotice(async () => {
       const result = await installDesktopApp({
         version: available(),
         env,
@@ -164,7 +199,7 @@ function registerAppTools(server: McpServer, seams: NonNullable<McpServerOptions
         ...(seams.supported === undefined ? {} : { supported: seams.supported }),
       });
       return text(result, !result.ok);
-    },
+    }, staleness),
   );
 
   server.registerTool(
@@ -176,7 +211,7 @@ function registerAppTools(server: McpServer, seams: NonNullable<McpServerOptions
       inputSchema: z.object({}),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    async () => {
+    withNotice(async () => {
       const app = status();
       if (!app.supported) {
         return text({
@@ -206,7 +241,7 @@ function registerAppTools(server: McpServer, seams: NonNullable<McpServerOptions
           ? `Opened Fellowship.app ${app.version}. Version ${app.available} is available: offer to update it with app_install.`
           : `Opened Fellowship.app ${app.version}.`,
       });
-    },
+    }, staleness),
   );
 }
 

@@ -24,34 +24,55 @@ import { defineTool, ToolError, type ToolDefinition } from "./registry.js";
  *   people.decide          a person's yes or no, and the write that follows a yes
  */
 
+const JOB_DESCRIPTION =
+  "senders: match an imported chat's senders to people (needs conversationId). facts: read facts about a person out of text (needs personId and text). sketch: describe how a person is (needs personId). personality: score a person's radar from their chats (needs personId). recap: what happened in a chat since the last recap (needs conversationId).";
+const targetPersonId = () => idSchema.describe("The person, for facts, sketch and personality.");
+const targetConversationId = () =>
+  idSchema.describe("The imported chat, for senders and recap.");
+const messageLimitText =
+  "How many messages to read. Keep it within what your context window holds.";
+
 const targetSchema = z.discriminatedUnion("job", [
-  z.object({ job: z.literal("senders"), conversationId: idSchema }),
+  z.object({ job: z.literal("senders").describe(JOB_DESCRIPTION), conversationId: targetConversationId() }),
   z.object({
-    job: z.literal("facts"),
-    personId: idSchema,
-    text: z.string().trim().min(1, "Expected the text to read").max(50_000),
+    job: z.literal("facts").describe(JOB_DESCRIPTION),
+    personId: targetPersonId(),
+    text: z
+      .string()
+      .trim()
+      .min(1, "Expected the text to read")
+      .max(50_000)
+      .describe("For facts: the text the owner gave about the person."),
   }),
   z.object({
-    job: z.literal("sketch"),
-    personId: idSchema,
+    job: z.literal("sketch").describe(JOB_DESCRIPTION),
+    personId: targetPersonId(),
     /** How many messages to read. The model's context window is the limit. */
-    messageLimit: z.number().int().min(0).max(2000).optional(),
+    messageLimit: z.number().int().min(0).max(2000).optional().describe(messageLimitText),
   }),
   z.object({
-    job: z.literal("personality"),
-    personId: idSchema,
+    job: z.literal("personality").describe(JOB_DESCRIPTION),
+    personId: targetPersonId(),
     /** How many messages to read. The model's context window is the limit. */
-    messageLimit: z.number().int().min(0).max(2000).optional(),
+    messageLimit: z.number().int().min(0).max(2000).optional().describe(messageLimitText),
   }),
   z.object({
-    job: z.literal("recap"),
-    conversationId: idSchema,
+    job: z.literal("recap").describe(JOB_DESCRIPTION),
+    conversationId: targetConversationId(),
     /** Read after this instant. Defaults to where the last recap of this chat stopped. */
-    since: z.string().datetime({ offset: true }).optional(),
+    since: z
+      .string()
+      .datetime({ offset: true })
+      .optional()
+      .describe("For recap: read after this ISO date-time. Defaults to where the last recap stopped."),
     /** Read up to this instant. people.draft_context sets it; pass its target back as is. */
-    through: z.string().datetime({ offset: true }).optional(),
+    through: z
+      .string()
+      .datetime({ offset: true })
+      .optional()
+      .describe("For recap: set by people.draft_context. Pass its target back unchanged."),
     /** Messages per window. The model's context window is the limit. */
-    messageLimit: z.number().int().min(1).max(4000).optional(),
+    messageLimit: z.number().int().min(1).max(4000).optional().describe(messageLimitText),
   }),
 ]);
 
@@ -106,8 +127,10 @@ export const proposeDraftTool = defineTool({
   summary:
     "Hands back an answer to people.draft_context. It is validated against the same schema, checked for invented people and fields and for diagnosis, and what survives waits in the review queue. Nothing reaches the records until the owner confirms it.",
   input: z.object({
-    target: targetSchema,
-    draft: z.unknown(),
+    target: targetSchema.describe("The target object people.draft_context returned, unchanged."),
+    draft: z
+      .unknown()
+      .describe("Your answer, shaped to the schema people.draft_context returned."),
   }),
   personIdOf: (input) => personIdOf(input.target),
   async handler(ctx, input) {
@@ -150,7 +173,10 @@ export const reviewTool = defineTool({
     "What is waiting for the owner's yes: each proposal names the tool it would run and the payload it would run with.",
   input: z
     .object({
-      state: z.enum(["pending", "confirmed", "discarded", "all"]).default("pending"),
+      state: z
+        .enum(["pending", "confirmed", "discarded", "all"])
+        .default("pending")
+        .describe("Which proposals to list."),
     })
     .default({}),
   async handler(ctx, input) {
@@ -173,14 +199,18 @@ export const decideTool = defineTool({
   summary:
     "Records the owner's decision on one proposal. Confirming runs the tool it names with the payload they read; discarding runs nothing. Only call this after the owner has said yes or no to that exact proposal.",
   input: z.object({
-    proposalId: z.string().trim().min(1),
-    decision: z.enum(["confirm", "discard"]),
-    confirmedByUser: z.literal(true, {
-      errorMap: () => ({
-        message:
-          "confirmedByUser must be true. Show the owner the proposal and get their decision first.",
-      }),
-    }),
+    proposalId: z.string().trim().min(1).describe("The proposal's id, from people.review."),
+    decision: z
+      .enum(["confirm", "discard"])
+      .describe("What the owner decided: confirm runs it, discard drops it."),
+    confirmedByUser: z
+      .literal(true, {
+        errorMap: () => ({
+          message:
+            "confirmedByUser must be true. Show the owner the proposal and get their decision first.",
+        }),
+      })
+      .describe("Set to true only after the owner said yes or no to this exact proposal."),
   }),
   async handler(ctx, input) {
     const proposal = await ctx.ports.review.get(input.proposalId);

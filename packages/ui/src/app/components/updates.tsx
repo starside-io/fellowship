@@ -94,7 +94,7 @@ export function UpdateButton() {
   if (result?.ok) {
     return (
       <p className="text-positive px-1 text-xs">
-        Fellowship is updated. Restart Claude Code to load it.
+        Fellowship is updated. Quit Claude Code and the Claude app (Cmd+Q, not just the window), then open them again to load it.
       </p>
     );
   }

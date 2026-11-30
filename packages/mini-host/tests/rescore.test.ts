@@ -47,4 +47,45 @@ describe("a new closeness formula", () => {
     expect((await third.silo.linkStat.findFirstOrThrow()).score).toBe(42);
     await third.close();
   });
+
+  it("leaves scores from a newer formula alone, and refuses writes until a restart", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fellowship-rescore-"));
+    const paths = { dbPath: join(dir, "fellowship.db"), hostDbPath: join(dir, "host.db") };
+
+    const first = await startMiniHost(paths);
+    const selfId = await seedSelf(first);
+    const personId = await seedPerson(first, "Jane Doe");
+    await first.api.invoke("people.log_interaction", {
+      title: "Dinner",
+      type: "MEAL",
+      occurredAt: new Date().toISOString(),
+      participants: [{ personId: selfId }, { personId }],
+    });
+    // As a newer build would leave the files: its scores, its formula version.
+    await first.silo.linkStat.updateMany({ data: { score: 77 } });
+    const newer = domain.scoring.SCORING_VERSION + 1;
+    first.store.writeSetting(SCORING_VERSION_SETTING, newer);
+    await first.close();
+
+    const older = await startMiniHost(paths);
+    try {
+      expect((await older.silo.linkStat.findFirstOrThrow()).score).toBe(77);
+      expect(older.store.readSetting(SCORING_VERSION_SETTING)).toBe(newer);
+
+      await expect(
+        older.api.invoke("people.log_interaction", {
+          title: "Lunch",
+          type: "MEAL",
+          occurredAt: new Date().toISOString(),
+          participants: [{ personId: selfId }, { personId }],
+        }),
+      ).rejects.toMatchObject({ code: "refused", message: expect.stringContaining(`formula ${newer}`) });
+      expect(await older.silo.event.count()).toBe(1);
+
+      // Reads still answer.
+      await expect(older.api.invoke("people.get", { personId })).resolves.toBeTruthy();
+    } finally {
+      await older.close();
+    }
+  });
 });

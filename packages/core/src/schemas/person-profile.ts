@@ -32,11 +32,31 @@ const traitValueSchema = z
 
 /** One practical axis, for example quiet at 30 on a Quiet to Loud setting. */
 export const profileTraitSchema = z.object({
-  key: z.string().trim().min(1, "A trait key is required").max(60),
-  label: z.string().trim().min(1, "A trait label is required").max(80),
-  left: z.string().trim().min(1, "The left end needs a name").max(40),
-  right: z.string().trim().min(1, "The right end needs a name").max(40),
-  value: traitValueSchema,
+  key: z
+    .string()
+    .trim()
+    .min(1, "A trait key is required")
+    .max(60)
+    .describe("A short unique key, such as noise."),
+  label: z
+    .string()
+    .trim()
+    .min(1, "A trait label is required")
+    .max(80)
+    .describe("The axis name shown, such as Volume."),
+  left: z
+    .string()
+    .trim()
+    .min(1, "The left end needs a name")
+    .max(40)
+    .describe("The name of the 0 end, such as Quiet."),
+  right: z
+    .string()
+    .trim()
+    .min(1, "The right end needs a name")
+    .max(40)
+    .describe("The name of the 100 end, such as Loud."),
+  value: traitValueSchema.describe("Where they sit, 0 to 100."),
 });
 
 export const profileTraitsSchema = z
@@ -49,7 +69,8 @@ export const profileTraitsSchema = z
 
 const nullableTraits = z
   .union([profileTraitsSchema, z.null()])
-  .optional();
+  .optional()
+  .describe("Up to 12 practical axes, each with its two ends named. null clears them.");
 
 const sourcesSchema = z
   .array(z.string().trim().min(1).max(500))
@@ -58,10 +79,12 @@ const sourcesSchema = z
 
 /** Every field of a sketch, all optional so a caller can write one at a time. */
 export const personProfileInputSchema = z.object({
-  summary: boundedText(2000),
-  whatLands: boundedText(1000),
-  whatToAvoid: boundedText(1000),
-  opener: boundedText(500),
+  summary: boundedText(2000).describe(
+    "How they are, from observed behaviour, with a quote or a number behind each claim.",
+  ),
+  whatLands: boundedText(1000).describe("What goes down well with them: plans, topics, gestures."),
+  whatToAvoid: boundedText(1000).describe("What to steer clear of with them."),
+  opener: boundedText(500).describe("A good way to start a conversation or a plan with them."),
   traits: nullableTraits,
   sources: sourcesSchema,
 });

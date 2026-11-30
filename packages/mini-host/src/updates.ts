@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
   accessSync,
   constants,
@@ -86,7 +86,7 @@ export interface UpdateOptions {
   now?: Date;
 }
 
-function claudeConfigDir(env: NodeJS.ProcessEnv): string {
+export function claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return env["CLAUDE_CONFIG_DIR"]?.trim() || join(homedir(), ".claude");
 }
 
@@ -338,6 +338,8 @@ export async function installUpdate(
     env?: NodeJS.ProcessEnv;
     run?: CommandRunner;
     claudePath?: string | null;
+    /** The running processes, for the prune step. */
+    commands?: () => string[] | null;
     /** Seams for the desktop app half, so a test downloads nothing. */
     app?: Omit<Parameters<typeof installDesktopApp>[0], "version" | "env">;
   } = {},
@@ -383,8 +385,10 @@ export async function installUpdate(
     }
   }
 
-  const removed = pruneOldVersions(env);
-  const notes = ["Updated. Restart Claude Code to load the new version."];
+  const removed = pruneOldVersions(env, options.commands);
+  const notes = [
+    "Updated. Quit Claude Code and the Claude app, then open them again to load the new version: Cmd+Q on a Mac, since closing a window leaves the old version running.",
+  ];
   if (removed.length > 0) {
     notes.push(`Removed ${removed.length} older ${removed.length === 1 ? "copy" : "copies"} of the plugin.`);
   }
@@ -405,15 +409,40 @@ export async function installUpdate(
 }
 
 /**
+ * The command lines of every process on this machine, or null when they cannot
+ * be listed. A Fellowship server started from the plugin cache names its own
+ * folder in its command line.
+ */
+export function runningCommands(): string[] | null {
+  if (process.platform === "win32") return null;
+  try {
+    return execFileSync("ps", ["-axww", "-o", "command="], {
+      encoding: "utf8",
+      timeout: 5_000,
+      maxBuffer: 16 * 1024 * 1024,
+    }).split("\n");
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Claude Code keeps every version it ever unpacked, each a full copy, and a
  * plugin installed from a local folder copies node_modules and build output
  * along with it. Once the new version is in place, the others go: the older
  * versions and any half finished copy an interrupted update left behind.
  *
  * Only folders beside the installed one, inside Claude Code's own plugin
- * cache, under a folder named after this plugin, are touched.
+ * cache, under a folder named after this plugin, are touched. A folder a
+ * running process was started from stays: a server that is still up loads
+ * more of its files as it goes, and they have to be there. The next update
+ * removes it once that process is gone. When the processes cannot be listed,
+ * nothing is removed.
  */
-export function pruneOldVersions(env: NodeJS.ProcessEnv = process.env): string[] {
+export function pruneOldVersions(
+  env: NodeJS.ProcessEnv = process.env,
+  commands: () => string[] | null = runningCommands,
+): string[] {
   const installed = readInstalledPlugin(env);
   if (!installed?.installPath) return [];
 
@@ -423,10 +452,14 @@ export function pruneOldVersions(env: NodeJS.ProcessEnv = process.env): string[]
   if (basename(versionsDir) !== "fellowship" || !versionsDir.startsWith(cacheRoot + sep)) return [];
   if (!existsSync(current)) return [];
 
+  const running = commands();
+  if (running === null) return [];
+  const inUse = (path: string) => running.some((command) => command.includes(path + sep));
+
   const removed: string[] = [];
   for (const entry of readdirSync(versionsDir, { withFileTypes: true })) {
     const path = join(versionsDir, entry.name);
-    if (!entry.isDirectory() || path === current) continue;
+    if (!entry.isDirectory() || path === current || inUse(path)) continue;
     try {
       rmSync(path, { recursive: true, force: true });
       removed.push(entry.name);

@@ -252,6 +252,23 @@ describe("pruneOldVersions", () => {
     expect(readdirSync(versions).sort()).toEqual(["0.0.2", "0.0.3"]);
   });
 
+  it("keeps a version a running process was started from", () => {
+    const { env, versions } = cacheWith("0.0.3", ["0.0.1", "0.0.2"]);
+    const commands = () => [
+      `node ${join(versions, "0.0.2", "scripts", "plugin-bootstrap.mjs")} mcp`,
+      "/usr/bin/some-other-thing",
+    ];
+
+    expect(pruneOldVersions(env, commands)).toEqual(["0.0.1"]);
+    expect(readdirSync(versions).sort()).toEqual(["0.0.2", "0.0.3"]);
+  });
+
+  it("removes nothing when the running processes cannot be listed", () => {
+    const { env, versions } = cacheWith("0.0.3", ["0.0.2"]);
+    expect(pruneOldVersions(env, () => null)).toEqual([]);
+    expect(readdirSync(versions).sort()).toEqual(["0.0.2", "0.0.3"]);
+  });
+
   it("touches nothing outside Claude Code's cache for this plugin", () => {
     const outside = mkdtempSync(join(tmpdir(), "fellowship-checkout-"));
     mkdirSync(join(outside, "fellowship", "0.0.3"), { recursive: true });

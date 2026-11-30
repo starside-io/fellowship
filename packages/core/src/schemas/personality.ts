@@ -81,12 +81,22 @@ const AXIS_KEYS = PERSONALITY_AXES.map((axis) => axis.key) as [
 export const personalityAxisKeySchema = z.enum(AXIS_KEYS);
 
 export const personalityScoreSchema = z.object({
-  key: personalityAxisKeySchema,
+  key: personalityAxisKeySchema.describe("The axis being scored."),
   /** 0 is all the way to the left end, 100 all the way to the right. */
-  value: z.number().int().min(0).max(100),
+  value: z
+    .number()
+    .int()
+    .min(0)
+    .max(100)
+    .describe("0 is all the way to the axis's left end, 100 all the way to the right."),
   /** What in the material says so: a quote, a count, a habit. */
-  evidence: z.string().trim().min(10).max(300),
-  confidence: z.enum(["high", "medium", "low"]),
+  evidence: z
+    .string()
+    .trim()
+    .min(10)
+    .max(300)
+    .describe("What in the material says so: a quote, a count or a habit. No diagnosis."),
+  confidence: z.enum(["high", "medium", "low"]).describe("How firmly the material supports it."),
 });
 
 /**

@@ -29,12 +29,16 @@ import { defineTool, ToolError, type ToolDefinition } from "./registry.js";
  * have to trust that the host showed the truth.
  */
 
-const confirmedByUser = z.literal(true, {
-  errorMap: () => ({
-    message:
-      "confirmedByUser must be true. Show the user what this will write and get an explicit yes first.",
-  }),
-});
+const confirmedByUser = z
+  .literal(true, {
+    errorMap: () => ({
+      message:
+        "confirmedByUser must be true. Show the user what this will write and get an explicit yes first.",
+    }),
+  })
+  .describe(
+    "Set to true only after the user saw exactly what this writes and said yes in the conversation.",
+  );
 
 export const attachSocialsTool = defineTool({
   name: "people.attach_socials",
@@ -43,9 +47,14 @@ export const attachSocialsTool = defineTool({
   summary:
     "Writes the handles check_socials validated. Needs the token it issued, unexpired and over this exact candidate set.",
   input: z.object({
-    personId: idSchema,
-    candidates: socialCandidateListSchema,
-    checkToken: z.string().min(1, "Run people.check_socials first and pass its checkToken"),
+    personId: idSchema.describe("The person the handles belong to."),
+    candidates: socialCandidateListSchema.describe(
+      "Exactly the candidates people.check_socials checked, minus any the user turned down.",
+    ),
+    checkToken: z
+      .string()
+      .min(1, "Run people.check_socials first and pass its checkToken")
+      .describe("The checkToken people.check_socials returned for these candidates."),
     confirmedByUser,
   }),
   personIdOf: (input) => input.personId,
@@ -77,13 +86,20 @@ export const writeSketchTool = defineTool({
     "Writes the sketch of how someone actually is. Lands unconfirmed, sources must be non-empty, and a diagnosis-shaped draft is refused.",
   input: personProfileInputSchema
     .extend({
-      personId: idSchema,
+      personId: idSchema.describe("The person the sketch is about."),
       /**
        * Required and non-empty. The pages read, plus the history itself when it
        * was leaned on. A sketch with no stated sources is a horoscope.
        */
-      sources: z.array(z.string().trim().min(1).max(500)).min(1).max(20),
-      source: z.enum(["MANUAL", "ASSISTANT"]).default("ASSISTANT"),
+      sources: z
+        .array(z.string().trim().min(1).max(500))
+        .min(1)
+        .max(20)
+        .describe("What it was written from: the chats, the occasion history, pages read. At least one."),
+      source: z
+        .enum(["MANUAL", "ASSISTANT"])
+        .default("ASSISTANT")
+        .describe("ASSISTANT when you drafted it, MANUAL when the owner dictated it."),
       confirmedByUser,
     })
     .refine(
@@ -178,9 +194,15 @@ export const setPersonalityTool = defineTool({
   summary:
     "Writes the personality radar: a 0 to 100 score with evidence on each fixed axis (curiosity, planning, energy, warmth, composure, playfulness, initiative, expressiveness). Replaces the previous radar whole. Evidence that reads as a diagnosis is refused.",
   input: z.object({
-    personId: idSchema,
-    scores: personalityScoresSchema,
-    sources: z.array(z.string().trim().min(1).max(500)).min(1).max(20),
+    personId: idSchema.describe("The person being scored."),
+    scores: personalityScoresSchema.describe(
+      "At least four axes, each once. Leave out an axis the material says nothing about.",
+    ),
+    sources: z
+      .array(z.string().trim().min(1).max(500))
+      .min(1)
+      .max(20)
+      .describe("What the scores were read from, such as the chat name. At least one."),
     confirmedByUser,
   }),
   personIdOf: (input) => input.personId,
@@ -234,9 +256,14 @@ export const setPictureTool = defineTool({
   summary:
     "Fetches an image through the host and stores it against a person. The response carries metadata, never the bytes.",
   input: z.object({
-    personId: idSchema,
-    url: z.string().url("Expected the URL of a public image"),
-    source: AvatarSource.default("MANUAL"),
+    personId: idSchema.describe("The person the picture is of."),
+    url: z
+      .string()
+      .url("Expected the URL of a public image")
+      .describe("A public image URL, such as one from people.avatar_candidates."),
+    source: AvatarSource.default("MANUAL").describe(
+      "Where the URL came from: MANUAL from the owner, RESOLVER from people.avatar_candidates, ASSISTANT from your own search.",
+    ),
     confirmedByUser,
   }),
   personIdOf: (input) => input.personId,
@@ -337,10 +364,16 @@ export const importTool = defineTool({
   summary:
     "Reads a snapshot back in. merge lets the file win row by row, replace wipes first and names the row counts it will destroy.",
   input: z.object({
-    snapshot: z.unknown(),
-    mode: z.enum(["merge", "replace"]).default("merge"),
+    snapshot: z.unknown().describe("A snapshot object as people.export wrote it."),
+    mode: z
+      .enum(["merge", "replace"])
+      .default("merge")
+      .describe("merge lets the file win row by row; replace wipes the silo first."),
     /** Counts what a replace would destroy and writes nothing. */
-    dryRun: z.boolean().default(false),
+    dryRun: z
+      .boolean()
+      .default(false)
+      .describe("Count what would change, and what a replace would destroy, without writing."),
     confirmedByUser,
   }),
   async handler(ctx, input) {

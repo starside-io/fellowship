@@ -1,4 +1,4 @@
-import { activate, domain, storage, type ModuleApi } from "@fellowship/core";
+import { activate, domain, storage, tools, type ModuleApi } from "@fellowship/core";
 import type { HostPorts, ModuleConfig, Silo } from "@fellowship/core";
 
 import { openHostDb, resolveHostDbPath, type HostDb } from "./host-db.js";
@@ -63,7 +63,7 @@ export async function startMiniHost(options: MiniHostOptions = {}): Promise<Mini
   await rescoreIfFormulaChanged(silo, store, readConfig());
 
   return {
-    api: activate(ports),
+    api: refuseWritesOnNewerFormula(activate(ports), store),
     ports,
     silo,
     host,
@@ -81,11 +81,20 @@ export async function startMiniHost(options: MiniHostOptions = {}): Promise<Mini
 /** The host.db setting naming the formula the cached scores were computed by. */
 export const SCORING_VERSION_SETTING = "scoring.version";
 
+/** The formula version the cached scores were built with, when it is newer than this build's. */
+export function newerScoringVersion(store: HostStore): number | null {
+  const stored = store.readSetting(SCORING_VERSION_SETTING);
+  return typeof stored === "number" && stored > domain.scoring.SCORING_VERSION ? stored : null;
+}
+
 /**
  * LinkStat.score is a cache of the closeness formula. When a new build brings
  * a new formula, every cached score is from the old one until something
  * touches that pair, and a pair nothing touches never recovers. So the first
  * host on the new formula rebuilds them all, once.
+ *
+ * A host older than the scores leaves them alone: rebuilding them would put
+ * the old formula back over the new one.
  */
 export async function rescoreIfFormulaChanged(
   silo: Silo,
@@ -93,11 +102,38 @@ export async function rescoreIfFormulaChanged(
   config: ModuleConfig,
 ): Promise<boolean> {
   const version = domain.scoring.SCORING_VERSION;
-  if (store.readSetting(SCORING_VERSION_SETTING) === version) return false;
+  const stored = store.readSetting(SCORING_VERSION_SETTING);
+  if (typeof stored === "number" && stored >= version) return false;
   await domain.linkEngine.recomputeAll(silo, new Date(), {
     halfLifeDays: config.halfLifeDays,
     scoreScale: config.scoreScale,
   });
   store.writeSetting(SCORING_VERSION_SETTING, version);
   return true;
+}
+
+/**
+ * A host started before an update keeps running the old formula. Every write
+ * that touches an occasion or a tie scores it again, so an old host left
+ * running would mix old scores in with the ones a newer host rebuilt. Once
+ * host.db says a newer formula is in use, this host only reads. The check is
+ * made on every write, because the newer host can start at any time.
+ */
+function refuseWritesOnNewerFormula(api: ModuleApi, store: HostStore): ModuleApi {
+  const kinds = new Map(api.tools.map((tool) => [tool.name, tool.kind]));
+  return {
+    ...api,
+    invoke: async (name, input, options) => {
+      if (kinds.get(name) !== "read") {
+        const newer = newerScoringVersion(store);
+        if (newer !== null) {
+          throw new tools.ToolError(
+            "refused",
+            `This Fellowship is older than the database: it scores closeness with formula ${domain.scoring.SCORING_VERSION}, and a newer Fellowship has already moved the scores to formula ${newer}. Nothing was written, so the old formula cannot undo the new one. Quit the app that started this Fellowship and open it again (Cmd+Q on a Mac, since closing the window leaves it running).`,
+          );
+        }
+      }
+      return api.invoke(name, input, options);
+    },
+  };
 }

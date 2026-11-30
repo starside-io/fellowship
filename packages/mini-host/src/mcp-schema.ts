@@ -14,7 +14,50 @@ import { z, type ZodTypeAny } from "zod";
  * the tool's own schema, refines and all, before anything runs.
  */
 export function advertisedSchema(schema: ZodTypeAny): z.AnyZodObject {
-  return flatten(schema) ?? z.object({}).passthrough();
+  const flat = flatten(schema);
+  return flat ? (fresh(flat, new Set()) as z.AnyZodObject) : z.object({}).passthrough();
+}
+
+/**
+ * A copy of the schema in which no two places share an instance.
+ *
+ * The JSON Schema converter the MCP SDK uses writes a schema it has already
+ * seen as a "$ref" to the first place it appeared. Fellowship reuses one id
+ * schema, one date schema and one text schema everywhere, so a tool went out
+ * with fields such as { "to": { "$ref": "#/properties/from" } }: correct, but
+ * an assistant reading the list sees a pointer where the field should be.
+ * Copying every node gives each field its own definition. A lazy schema is
+ * left as it is, because it is recursive and a recursive shape needs the ref.
+ */
+function fresh(schema: ZodTypeAny, seen: Set<ZodTypeAny>): ZodTypeAny {
+  if (typeName(schema) === "ZodLazy" || seen.has(schema)) return schema;
+  seen.add(schema);
+  const def = { ...(schema._def as Record<string, unknown>) };
+  const copy = (value: unknown): unknown =>
+    value instanceof z.ZodType ? fresh(value as ZodTypeAny, seen) : value;
+
+  for (const key of ["innerType", "schema", "type", "left", "right", "in", "out", "keyType", "valueType"]) {
+    if (key in def) def[key] = copy(def[key]);
+  }
+  if (typeName(schema) === "ZodObject") {
+    const shape = Object.fromEntries(
+      Object.entries((schema as z.AnyZodObject).shape as Record<string, ZodTypeAny>).map(
+        ([key, field]) => [key, fresh(field, seen)],
+      ),
+    );
+    def["shape"] = () => shape;
+  }
+  if (Array.isArray(def["options"])) def["options"] = (def["options"] as unknown[]).map(copy);
+  if (def["optionsMap"] instanceof Map) {
+    def["optionsMap"] = new Map(
+      [...(def["optionsMap"] as Map<unknown, ZodTypeAny>)].map(([key, option]) => [key, copy(option)]),
+    );
+  }
+  if (Array.isArray(def["items"])) def["items"] = (def["items"] as unknown[]).map(copy);
+
+  seen.delete(schema);
+  const Schema = schema.constructor as new (def: unknown) => ZodTypeAny;
+  return new Schema(def);
 }
 
 function typeName(schema: ZodTypeAny): string {
@@ -73,13 +116,30 @@ function unionOfObjects(options: z.AnyZodObject[]): z.AnyZodObject {
 
   const shape: Record<string, ZodTypeAny> = {};
   for (const [key, variants] of fields) {
-    const merged =
-      variants.length === 1
-        ? variants[0]!
-        : z.union(variants as unknown as [ZodTypeAny, ZodTypeAny, ...ZodTypeAny[]]);
     const required =
       variants.length === options.length && variants.every((variant) => !variant.isOptional());
+    // Optional is said once, on the merged field, rather than inside each branch.
+    const bare = variants.map((variant) =>
+      variant instanceof z.ZodOptional ? (variant.unwrap() as ZodTypeAny) : variant,
+    );
+    const signatures = bare.map(signature);
+    const distinct = bare.filter((_, index) => signatures.indexOf(signatures[index]!) === index);
+    let merged =
+      distinct.length === 1
+        ? distinct[0]!
+        : z.union(distinct as unknown as [ZodTypeAny, ZodTypeAny, ...ZodTypeAny[]]);
+    const description = variants.find((variant) => variant.description)?.description;
+    if (description && !merged.description) merged = merged.describe(description);
     shape[key] = required ? merged : merged.optional();
   }
   return z.object(shape);
+}
+
+/** Two branches that declare a field the same way get one entry, not a union of twins. */
+function signature(schema: ZodTypeAny): string {
+  try {
+    return JSON.stringify(schema._def);
+  } catch {
+    return String(Math.random());
+  }
 }

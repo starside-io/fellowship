@@ -45,10 +45,16 @@ export const durationDaysSchema = intFromInput.refine(
 
 export const eventParticipantInputSchema = z
   .object({
-    personId: idSchema.optional(),
-    name: optionalText,
-    role: optionalText,
-    sentiment: sentimentSchema.nullish(),
+    personId: idSchema
+      .optional()
+      .describe("Id of someone who was there, from people.resolve_person or people.search."),
+    name: optionalText.describe(
+      "A name to match when the id is not known. Unmatched names come back instead of creating anyone.",
+    ),
+    role: optionalText.describe("Their part in it, such as host or driver."),
+    sentiment: sentimentSchema
+      .nullish()
+      .describe("How it went for this person, -2 to 2, when it differs from the occasion's."),
   })
   .refine((value) => Boolean(value.personId) || Boolean(value.name), {
     message: "Each participant needs a person or a name",
@@ -56,15 +62,41 @@ export const eventParticipantInputSchema = z
   });
 
 export const eventBaseSchema = z.object({
-  title: z.string().trim().min(1, "A title is required").max(200),
-  type: eventTypeSchema,
-  occurredAt: dateTimeSchema,
-  location: optionalText,
-  description: tiptapDocSchema.nullish(),
-  sentiment: sentimentSchema.default(0),
-  weight: weightSchema.default(1),
-  durationDays: durationDaysSchema.default(1),
-  participants: z.array(eventParticipantInputSchema).default([]),
+  title: z
+    .string()
+    .trim()
+    .min(1, "A title is required")
+    .max(200)
+    .describe("A short name for the occasion, such as Dinner at the harbour."),
+  type: eventTypeSchema.describe(
+    "The kind of occasion. WORK counts for a quarter toward closeness.",
+  ),
+  occurredAt: dateTimeSchema.describe(
+    "When it started: an ISO date-time, or YYYY-MM-DD for a day (read as UTC midnight).",
+  ),
+  location: optionalText.describe("Where it happened, as free text."),
+  description: tiptapDocSchema
+    .nullish()
+    .describe('Longer notes as a Tiptap document: { "type": "doc", "content": [...] }.'),
+  sentiment: sentimentSchema
+    .default(0)
+    .describe(
+      "How it went: -2 bad, -1 tense, 0 neutral, 1 good, 2 great. Leave it out when the source does not say.",
+    ),
+  weight: weightSchema
+    .default(1)
+    .describe("How much it mattered, 1 to 3. 1 is an ordinary occasion."),
+  durationDays: durationDaysSchema
+    .default(1)
+    .describe(
+      "How many days it lasted, 1 to 365: 1 for a meal, 14 for two weeks staying together.",
+    ),
+  participants: z
+    .array(eventParticipantInputSchema)
+    .default([])
+    .describe(
+      "Everyone who was there, the owner included. A mention is not presence: people who texted or could not come are left out.",
+    ),
 });
 
 export const eventCreateSchema = eventBaseSchema;

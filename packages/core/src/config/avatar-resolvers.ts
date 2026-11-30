@@ -124,11 +124,26 @@ export const avatarResolverSchema = z
     id: z
       .string()
       .trim()
-      .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, "Expected a lowercase id such as github"),
-    label: z.string().trim().min(1, "A label is required").max(80),
-    platform: resolverPlatformSchema,
-    urlTemplate: z.string().trim().min(1, "A URL template is required").max(500),
-    enabled: z.boolean(),
+      .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, "Expected a lowercase id such as github")
+      .describe("A lowercase id such as github."),
+    label: z
+      .string()
+      .trim()
+      .min(1, "A label is required")
+      .max(80)
+      .describe("The name shown in Settings."),
+    platform: resolverPlatformSchema.describe(
+      "Whose stored handle fills the template: a social platform, or email for a hash.",
+    ),
+    urlTemplate: z
+      .string()
+      .trim()
+      .min(1, "A URL template is required")
+      .max(500)
+      .describe(
+        `An https URL with ${HANDLE_PLACEHOLDER}, or ${HASH_PLACEHOLDER} for an email resolver, where the value goes.`,
+      ),
+    enabled: z.boolean().describe("Whether pictures are tried from this source."),
   })
   .superRefine((resolver, ctx) => {
     const problem = checkAvatarTemplate(resolver.urlTemplate, resolver.platform);

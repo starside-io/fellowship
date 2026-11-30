@@ -344,4 +344,39 @@ describe("the stdio server", () => {
       await host.close();
     }
   });
+
+  it("says in every answer when a newer version is on disk", async () => {
+    const host = await throwawayHost();
+    const stale = { running: "0.0.7", installed: "0.0.8" };
+    const { client, close } = await connect(host, { staleness: () => stale });
+    try {
+      const texts = (result: unknown) =>
+        ((result as { content: Array<{ text: string }> }).content ?? []).map((entry) => entry.text);
+
+      const search = texts(await client.callTool({ name: "people_search", arguments: { query: "x" } }));
+      expect(search).toHaveLength(2);
+      expect(search[1]).toContain("version 0.0.7, and version 0.0.8 is installed");
+      expect(search[1]).toContain("Cmd+Q");
+
+      const app = texts(await client.callTool({ name: "app_status", arguments: {} }));
+      expect(app[1]).toContain("0.0.8 is installed");
+    } finally {
+      await close();
+      await host.close();
+    }
+  });
+
+  it("adds nothing when the server is current", async () => {
+    const host = await throwawayHost();
+    const { client, close } = await connect(host, { staleness: () => null });
+    try {
+      const result = (await client.callTool({ name: "people_search", arguments: { query: "x" } })) as {
+        content: unknown[];
+      };
+      expect(result.content).toHaveLength(1);
+    } finally {
+      await close();
+      await host.close();
+    }
+  });
 });
