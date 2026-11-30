@@ -77,6 +77,18 @@ export function Settings() {
           </div>
         )}
       </SectionCard>
+      <p className="text-muted-foreground text-xs">
+        Fellowship shares its foundation with{" "}
+        <a
+          href="https://github.com/starside-io/plugin-seed"
+          target="_blank"
+          rel="noreferrer"
+          className="text-foreground underline underline-offset-2"
+        >
+          plugin-seed
+        </a>
+        , the open template for local-first plugins. The link opens GitHub in your browser.
+      </p>
     </div>
   );
 }

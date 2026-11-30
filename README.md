@@ -17,6 +17,11 @@ Built by [starside.io](https://starside.io). A local-first record of the people
 you care about: who they are, what they like, what to steer clear of, the
 moments you shared, and how close you really are.
 
+Fellowship shares its foundation with
+[plugin-seed](https://github.com/starside-io/plugin-seed), the template for
+local-first plugins: one SQLite file, a local host, an MCP server, a desktop app
+and a UI shell. Start there to build your own.
+
 ---
 
 ### Why *Fellowship*?
@@ -198,4 +203,4 @@ Apache 2.0. See [LICENSE](LICENSE).
 
 ---
 
-Made with ❤ by [starside.io](https://starside.io) · [github.com/starside-io/fellowship](https://github.com/starside-io/fellowship)
+Made with ❤ by [starside.io](https://starside.io) · [github.com/starside-io/fellowship](https://github.com/starside-io/fellowship) · built on [plugin-seed](https://github.com/starside-io/plugin-seed)
