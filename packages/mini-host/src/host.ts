@@ -1,8 +1,9 @@
-import { activate, domain, storage, tools, type ModuleApi } from "@fellowship/core";
+import { activate, domain, storage, type ModuleApi } from "@fellowship/core";
 import type { HostPorts, ModuleConfig, Silo } from "@fellowship/core";
 
 import { openHostDb, resolveHostDbPath, type HostDb } from "./host-db.js";
 import { HostStore, createPorts } from "./ports/index.js";
+import { RESTART_HINT, newerSchemaCheck, refuseWritesWhen, type WriteCheck } from "./write-guard.js";
 
 /**
  * The mini-host itself: one process, two SQLite files, one module.
@@ -47,6 +48,11 @@ export async function startMiniHost(options: MiniHostOptions = {}): Promise<Mini
       `Warning: ${migration.changed.join(", ")} changed since it was applied to ${siloPath}.\n`,
     );
   }
+  if (migration.unknown.length > 0) {
+    process.stderr.write(
+      `Warning: a newer Fellowship applied ${migration.unknown.join(", ")} to ${siloPath}. This version only reads until it is updated.\n`,
+    );
+  }
 
   // openSilo asserts the pragmas and refuses a file where foreign keys are off.
   const silo = await storage.openSilo({ path: siloPath });
@@ -63,7 +69,7 @@ export async function startMiniHost(options: MiniHostOptions = {}): Promise<Mini
   await rescoreIfFormulaChanged(silo, store, readConfig());
 
   return {
-    api: refuseWritesOnNewerFormula(activate(ports), store),
+    api: refuseWritesWhen(activate(ports), [newerSchemaCheck(silo), newerFormulaCheck(store)]),
     ports,
     silo,
     host,
@@ -116,24 +122,12 @@ export async function rescoreIfFormulaChanged(
  * A host started before an update keeps running the old formula. Every write
  * that touches an occasion or a tie scores it again, so an old host left
  * running would mix old scores in with the ones a newer host rebuilt. Once
- * host.db says a newer formula is in use, this host only reads. The check is
- * made on every write, because the newer host can start at any time.
+ * host.db says a newer formula is in use, this host only reads.
  */
-function refuseWritesOnNewerFormula(api: ModuleApi, store: HostStore): ModuleApi {
-  const kinds = new Map(api.tools.map((tool) => [tool.name, tool.kind]));
-  return {
-    ...api,
-    invoke: async (name, input, options) => {
-      if (kinds.get(name) !== "read") {
-        const newer = newerScoringVersion(store);
-        if (newer !== null) {
-          throw new tools.ToolError(
-            "refused",
-            `This Fellowship is older than the database: it scores closeness with formula ${domain.scoring.SCORING_VERSION}, and a newer Fellowship has already moved the scores to formula ${newer}. Nothing was written, so the old formula cannot undo the new one. Quit the app that started this Fellowship and open it again (Cmd+Q on a Mac, since closing the window leaves it running).`,
-          );
-        }
-      }
-      return api.invoke(name, input, options);
-    },
+function newerFormulaCheck(store: HostStore): WriteCheck {
+  return () => {
+    const newer = newerScoringVersion(store);
+    if (newer === null) return null;
+    return `This Fellowship is older than the database: it scores closeness with formula ${domain.scoring.SCORING_VERSION}, and a newer Fellowship has already moved the scores to formula ${newer}. Nothing was written, so the old formula cannot undo the new one. ${RESTART_HINT}`;
   };
 }
